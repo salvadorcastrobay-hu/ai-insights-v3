@@ -14,33 +14,19 @@
 import { createClient } from "@supabase/supabase-js";
 
 import type { Filters } from "@/lib/data/filters";
+import { createRpcFetch } from "@/lib/data/rpc-fetch";
 
 // ─── Cliente Supabase con service_role (server-side only) ─────────────
 // IMPORTANTE: no exportar al cliente. Solo Server Components / API routes.
 
-// ─── Límite de concurrencia ───────────────────────────────────────────
-// Una página dispara 11–20 RPC a la vez. En una instancia chica de Postgres eso
-// los hace competir y vencer TODOS por timeout (ver executive-summary/page.tsx).
-// Semáforo a nivel módulo (compartido por todos los clientes que crea
-// getServiceClient): como mucho MAX_CONCURRENT_RPC en vuelo; el resto espera en
-// cola. El timeout de 25s corre desde que la RPC arranca, no mientras espera.
-const MAX_CONCURRENT_RPC = Math.max(1, Number(process.env.RPC_MAX_CONCURRENCY ?? 4) || 4);
-let activeRpc = 0;
-const rpcWaiters: Array<() => void> = [];
-
-async function acquireRpcSlot(): Promise<void> {
-  if (activeRpc < MAX_CONCURRENT_RPC) {
-    activeRpc++;
-    return;
-  }
-  await new Promise<void>((resolve) => rpcWaiters.push(resolve));
-}
-
-function releaseRpcSlot(): void {
-  const next = rpcWaiters.shift();
-  if (next) next(); // el slot pasa directo al siguiente en la cola
-  else activeRpc--;
-}
+// ─── fetch con concurrencia acotada, caché y dedupe ──────────────────
+// Ver lib/data/rpc-fetch.ts. Una única instancia a nivel módulo, compartida
+// por todos los clientes que crea getServiceClient. Ajustables por env:
+// RPC_MAX_CONCURRENCY (default 4) y RPC_CACHE_TTL_MS (default 5 min, 0 = off).
+const rpcFetch = createRpcFetch({
+  maxConcurrent: Number(process.env.RPC_MAX_CONCURRENCY ?? 4) || 4,
+  ttlMs: process.env.RPC_CACHE_TTL_MS != null ? Number(process.env.RPC_CACHE_TTL_MS) : 5 * 60_000,
+});
 
 function getServiceClient() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -56,16 +42,7 @@ function getServiceClient() {
     // por default), abortamos a los 25s. Los wrappers cachean el error y
     // devuelven fallback → la página renderiza en vez de quedar en skeleton
     // infinito, y el console.warn deja en los logs qué RPC falló.
-    global: {
-      fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
-        await acquireRpcSlot();
-        try {
-          return await fetch(input, { ...init, signal: init?.signal ?? AbortSignal.timeout(25_000) });
-        } finally {
-          releaseRpcSlot();
-        }
-      },
-    },
+    global: { fetch: rpcFetch },
   });
 }
 
