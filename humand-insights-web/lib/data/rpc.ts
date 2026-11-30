@@ -22,10 +22,12 @@ import { createRpcFetch } from "@/lib/data/rpc-fetch";
 // ─── fetch con concurrencia acotada, caché y dedupe ──────────────────
 // Ver lib/data/rpc-fetch.ts. Una única instancia a nivel módulo, compartida
 // por todos los clientes que crea getServiceClient. Ajustables por env:
-// RPC_MAX_CONCURRENCY (default 4) y RPC_CACHE_TTL_MS (default 5 min, 0 = off).
+// RPC_MAX_CONCURRENCY (default 4), RPC_CACHE_TTL_MS (default 5 min, 0 = off) y
+// RPC_STALE_MS (default 60 min: ventana en que se sirve vencido mientras se refresca).
 const rpcFetch = createRpcFetch({
   maxConcurrent: Number(process.env.RPC_MAX_CONCURRENCY ?? 4) || 4,
   ttlMs: process.env.RPC_CACHE_TTL_MS != null ? Number(process.env.RPC_CACHE_TTL_MS) : 5 * 60_000,
+  staleMs: process.env.RPC_STALE_MS != null ? Number(process.env.RPC_STALE_MS) : 60 * 60_000,
 });
 
 function getServiceClient() {

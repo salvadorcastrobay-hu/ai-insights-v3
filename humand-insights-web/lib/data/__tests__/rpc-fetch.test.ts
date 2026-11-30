@@ -118,3 +118,47 @@ test("las requests que no son RPC pasan directo sin caché", async () => {
   await f("https://x/rest/v1/tabla", post("{}"));
   assert.equal(state.calls, 2);
 });
+
+test("SWR: vencida dentro de la ventana se sirve al instante y se refresca atrás", async () => {
+  const { fn, state } = fakeFetch({ delayMs: 20 });
+  let t = 1000;
+  const f = createRpcFetch({ baseFetch: fn, ttlMs: 100, staleMs: 1000, now: () => t });
+  assert.equal((await (await f(URL_RPC, post("{}"))).json()).n, 1);
+  t += 200; // vencida pero dentro de la ventana
+  const t0 = Date.now();
+  const stale = await (await f(URL_RPC, post("{}"))).json();
+  assert.equal(stale.n, 1, "devuelve el valor viejo");
+  assert.ok(Date.now() - t0 < 15, "sin esperar a la base");
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(state.calls, 2, "refrescó en segundo plano");
+  assert.equal((await (await f(URL_RPC, post("{}"))).json()).n, 2, "ahora sirve el valor nuevo");
+});
+
+test("SWR: fuera de la ventana espera el dato fresco", async () => {
+  const { fn } = fakeFetch();
+  let t = 1000;
+  const f = createRpcFetch({ baseFetch: fn, ttlMs: 100, staleMs: 100, now: () => t });
+  await f(URL_RPC, post("{}"));
+  t += 500;
+  assert.equal((await (await f(URL_RPC, post("{}"))).json()).n, 2);
+});
+
+test("SWR: si el refresco falla, sigue sirviendo lo vencido y no lanza", async () => {
+  let calls = 0;
+  let t = 1000;
+  const f = createRpcFetch({
+    ttlMs: 100,
+    staleMs: 1000,
+    now: () => t,
+    baseFetch: async () => {
+      calls++;
+      if (calls > 1) throw new Error("fetch failed");
+      return new Response('{"ok":1}', { status: 200 });
+    },
+  });
+  await f(URL_RPC, post("{}"));
+  t += 200;
+  assert.deepEqual(await (await f(URL_RPC, post("{}"))).json(), { ok: 1 });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(await (await f(URL_RPC, post("{}"))).json(), { ok: 1 });
+});
