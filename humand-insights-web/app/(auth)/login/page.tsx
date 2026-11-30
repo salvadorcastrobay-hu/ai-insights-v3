@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Eye, EyeOff, Loader2, AlertCircle, CheckCircle2 } from "lucide-react";
 
@@ -24,16 +24,6 @@ export default function LoginPage() {
 
   const isSubmitting = status.kind === "submitting";
   const isSuccess = status.kind === "success";
-
-  // Fire-and-forget cache warmup so the 95s insights scan runs in parallel
-  // with the user typing credentials.
-  useEffect(() => {
-    const controller = new AbortController();
-    fetch("/api/prefetch-insights", { signal: controller.signal, cache: "no-store" }).catch(() => {
-      // best-effort
-    });
-    return () => controller.abort();
-  }, []);
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
